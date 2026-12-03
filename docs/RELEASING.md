@@ -21,10 +21,12 @@
   git archive HEAD | ssh mini 'd=$(mktemp -d) && tar -xf - -C "$d" && echo "$d"'
   ```
 
+  `ssh mini '<命令>'` 不加载登录配置，PATH 中没有 Homebrew。Homebrew 安装的工具用完整路径，或用 `zsh -lc '<命令>'` 包一层。
+
   构建和 Swift 测试需要完整 Xcode。只有 Command Line Tools 时，27.2 SDK 缺少 SwiftUI 宏插件，Swift 测试也找不到 `TestingMacros`。从 App Store 安装 Xcode 需要输入 sudo 密码：
 
   ```sh
-  ssh -t mini 'mas get 497799835 && sudo xcode-select -s /Applications/Xcode.app && sudo xcodebuild -license accept'
+  ssh -t mini '/opt/homebrew/bin/mas get 497799835 && sudo xcode-select -s /Applications/Xcode.app && sudo xcodebuild -license accept'
   ```
 
   Xcode 装好前，构建时设置 `SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`；Swift 测试按 `script/test.sh` 的参数直接运行 `swift test`，并加上 `--build-system native`。
