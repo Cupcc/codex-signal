@@ -15,13 +15,19 @@
 
 回归测试、发布包检查和启动、打包运行回归，优先在 Mac mini 真机上运行（`ssh mini`）。连不上 Mac mini 时，改用 tart 虚拟机。开发机上运行着日常使用的 Codex Signal 和 Agent 配置，不要在上面启动发布包。
 
-- Mac mini：将待测提交导出到临时目录，在该目录中构建和测试。
+- Mac mini：缺少的开发环境直接下载安装。将待测提交导出到临时目录，在该目录中构建和测试，完成后删除。
 
   ```sh
   git archive HEAD | ssh mini 'd=$(mktemp -d) && tar -xf - -C "$d" && echo "$d"'
   ```
 
-  Mac mini 默认的 macOS 27.2 SDK 缺少 SwiftUI `@State` 宏的编译插件，需改用 Command Line Tools 自带的 macOS 26.5 SDK 构建，见 [0.8.2 验收记录](playbooks/2026-11-21-collapsed-session-list-hang.md#082-发布验收结果)。
+  构建和 Swift 测试需要完整 Xcode。只有 Command Line Tools 时，27.2 SDK 缺少 SwiftUI 宏插件，Swift 测试也找不到 `TestingMacros`。从 App Store 安装 Xcode 需要输入 sudo 密码：
+
+  ```sh
+  ssh -t mini 'mas get 497799835 && sudo xcode-select -s /Applications/Xcode.app && sudo xcodebuild -license accept'
+  ```
+
+  Xcode 装好前，构建时设置 `SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`；Swift 测试按 `script/test.sh` 的参数直接运行 `swift test`，并加上 `--build-system native`。
 - tart：`tart clone tahoe-base <名称>`，在克隆中测试，完成后删除克隆，保留 `tahoe-base`。
 
 验证记录写明测试机和 macOS 版本。
