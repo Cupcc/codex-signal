@@ -148,4 +148,35 @@ struct MessageIntakeTests {
         #expect(model.claudeConnection.state == .receiving)
         #expect(model.connection.state == .idle)
     }
+
+    @Test func codexMemoryWorkNeverBecomesAReminder() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("signal-intake-" + UUID().uuidString)
+        let codexHome = directory.appendingPathComponent("codex-home", isDirectory: true)
+        try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func memory(_ source: SessionSource, _ session: String, _ kind: EventKind, cwd: String, time: Double) -> SignalEvent {
+            SignalEvent(eventId: UUID().uuidString, source: source, sessionId: session, turnId: "turn",
+                        project: URL(fileURLWithPath: cwd).lastPathComponent, kind: kind, occurredAt: time, cwd: cwd)
+        }
+        let workspace = codexHome.appendingPathComponent("memories_v2").path
+        let now = Date().timeIntervalSince1970
+        var store = SessionStore()
+        store.apply(memory(.cli, "stale-cli", .started, cwd: workspace, time: now - 60))
+        store.apply(memory(.unknown, "stale-daemon", .started, cwd: workspace, time: now - 50))
+        store.apply(memory(.claude, "claude-there", .started, cwd: workspace, time: now - 40))
+        store.apply(memory(.cli, "user-project", .started, cwd: "/Users/example/memories_v2", time: now - 30))
+        try JSONEncoder().encode(store).write(to: directory.appendingPathComponent("state.json"))
+
+        let model = AppModel(dataDirectory: directory, demo: false, codexHome: codexHome)
+        model.speechVolume = 0
+        model.speechEnabled = false
+        #expect(Set(model.sessions.map(\.sessionId)) == ["claude-there", "user-project"])
+        let saved = try JSONDecoder().decode(SessionStore.self, from: Data(contentsOf: directory.appendingPathComponent("state.json")))
+        #expect(Set(saved.sessions.map(\.sessionId)) == ["claude-there", "user-project"])
+
+        try send([memory(.cli, "fresh", .started, cwd: workspace, time: now)], to: model)
+        #expect(!model.sessions.contains { $0.sessionId == "fresh" })
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.appendingPathComponent("inbox").path).isEmpty)
+        #expect(model.islandNotice == nil)
+    }
 }

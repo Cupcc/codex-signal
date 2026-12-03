@@ -18,6 +18,18 @@ public enum CodexSessionSource {
             .filter { $0.value == "shared" }.keys)
     }
 
+    /// Codex consolidates memories in an ephemeral background session whose cwd is
+    /// `CODEX_HOME/memories` or `memories_v<N>`. Codex sends it neither notifications nor
+    /// user Stop hooks, so it is not the user's session and would never leave "running".
+    public static func isMemoryWorkspace(_ cwd: String?, codexHome: URL) -> Bool {
+        guard let cwd, cwd.hasPrefix("/") else { return false }
+        let directory = URL(fileURLWithPath: cwd).standardizedFileURL
+        guard directory.lastPathComponent.range(of: #"\Amemories(_v[0-9]+)?\z"#, options: .regularExpression) != nil else { return false }
+        // Resolve only the parent: it is CODEX_HOME, which exists, so symlinks resolve alike.
+        return directory.deletingLastPathComponent().resolvingSymlinksInPath().path
+            == codexHome.standardizedFileURL.resolvingSymlinksInPath().path
+    }
+
     private static func readValues(root: URL, sessionIDs: Set<String>, query: String) -> [String: String] {
         guard !sessionIDs.isEmpty,
               let files = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return [:] }

@@ -105,4 +105,20 @@ struct SessionSourceTests {
         #expect(store.sessions[0].seen)
         #expect({ store.apply(event(.cli, .resumed, time: 102, request: "tool:1")) }())
     }
+
+    @Test func memoryWorkspaceIsOnlyCodexHomeMemoryRoot() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let alias = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: home)
+        defer { try? FileManager.default.removeItem(at: alias); try? FileManager.default.removeItem(at: home) }
+        for name in ["memories", "memories_v2", "memories_v3"] {
+            #expect(CodexSessionSource.isMemoryWorkspace(home.appendingPathComponent(name).path, codexHome: home))
+            #expect(CodexSessionSource.isMemoryWorkspace(alias.appendingPathComponent(name).path + "/", codexHome: home))
+        }
+        for cwd in [home.path, home.appendingPathComponent("memories_v2/rollout_summaries").path,
+                    home.appendingPathComponent("memories_extensions").path, "/Users/example/Projects/memories_v2", "memories_v2", nil] {
+            #expect(!CodexSessionSource.isMemoryWorkspace(cwd, codexHome: home))
+        }
+    }
 }

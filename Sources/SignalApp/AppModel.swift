@@ -73,6 +73,7 @@ final class AppModel: ObservableObject {
     let updater: UpdateController
     let connection: HookConnection
     let claudeConnection: HookConnection
+    private let codexHome: URL
     let launchAtLogin: LaunchAtLoginController
     private var store = SessionStore()
     private var timer: Timer?
@@ -110,6 +111,7 @@ final class AppModel: ObservableObject {
     init(dataDirectory: URL, demo: Bool, feedbackDuration: Duration = .seconds(2), islandNoticeDuration: Duration = .seconds(6),
          codexHome: URL = HookAgent.codex.defaultHome(), claudeHome: URL = HookAgent.claude.defaultHome()) {
         self.dataDirectory = dataDirectory
+        self.codexHome = codexHome
         self.updater = UpdateController(dataDirectory: dataDirectory)
         self.connection = HookConnection(agent: .codex, dataDirectory: dataDirectory, home: codexHome)
         self.claudeConnection = HookConnection(agent: .claude, dataDirectory: dataDirectory, home: claudeHome)
@@ -140,6 +142,8 @@ final class AppModel: ObservableObject {
                     showIssue("状态文件损坏，已保留副本", kind: .startup, directory: dataDirectory)
                 }
             }
+            // Earlier bridges recorded Codex memory work as sessions that never end.
+            if store.removeSessions(where: { isCodexMemoryWork(source: $0.source, cwd: $0.cwd) }) { try? save() }
             synchronize()
             startupFiles = Set((try FileManager.default.contentsOfDirectory(atPath: inbox.path)).filter { $0.hasSuffix(".json") })
             drainInbox(silent: true)
@@ -259,6 +263,10 @@ final class AppModel: ObservableObject {
 
     private var inbox: URL { dataDirectory.appendingPathComponent("inbox", isDirectory: true) }
 
+    private func isCodexMemoryWork(source: SessionSource, cwd: String?) -> Bool {
+        source.isCodex && CodexSessionSource.isMemoryWorkspace(cwd, codexHome: codexHome)
+    }
+
     private func prepareDirectory(_ url: URL) throws {
         if (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
             throw CocoaError(.fileWriteInvalidFileName)
@@ -342,6 +350,8 @@ final class AppModel: ObservableObject {
         var announcements: [SignalEvent] = []
         let selectedSessionID = sessions.first(where: { $0.id == selectedID })?.sessionId
         for (url, input) in batch {
+            // An older bridge may still deliver memory work; acknowledge it without a reminder.
+            guard !isCodexMemoryWork(source: input.source, cwd: input.cwd) else { continue }
             let event = store.canonicalEvent(input)
             let applied = store.apply(event)
             let metadataChanged = store.updateMetadata(from: event)

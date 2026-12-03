@@ -129,6 +129,8 @@ python3 scripts/signal_bridge.py --input notify --source cli --data-dir /tmp/cod
 
 每轮可保留多个待处理请求，匹配恢复只移除对应请求。完成消息先到时保留其 ID，迟到审批不会重新挂起。自动来源模式为同一会话和轮次固定关联分区，避免进程检测短暂失败拆散请求。消息覆盖和已知缺口见[消息与提醒链路审查](MESSAGE-AUDIT.md)。
 
+Codex 在 `CODEX_HOME/memories` 或 `memories_v<N>` 下自行运行的后台记忆整理会话不写事件，也不写关联和诊断数据。它是临时会话，不进入 threads 库；Codex 不向它发送用户级 Stop Hook，记录下来只会一直显示运行中。应用启动时也会移除旧版桥接留下的此类记录。
+
 Codex 来源下，`StopFailure`、普通工具 PreToolUse、没有关联标识的 PostToolUse、SubagentStop 和未知事件不写事件；Claude Code 的映射见上文。标准 event 模式可用于经过验证的外部适配器提供 failed，但本桥不从单次工具错误推断整轮失败。
 
 缺失 session_id 或 turn_id 的生命周期事件被拒绝。标准事件只保存来源、标识、项目目录短名、状态和时间。项目短名仍可能包含业务名称，语音不朗读输入正文。Hook 模式 stdout 始终为空，输入或目录失败时退出 0。其他输入模式失败退出 2。

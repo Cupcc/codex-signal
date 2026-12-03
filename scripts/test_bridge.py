@@ -241,6 +241,18 @@ class BridgeTests(unittest.TestCase):
         self.assertNotIn("PRIVATE_BODY", paths[0].read_text())
         self.assertEqual(stat.S_IMODE(paths[0].stat().st_mode), 0o600)
 
+    def test_codex_memory_workspace_is_skipped_before_any_write(self):
+        workspace = str(self.fake_home / ".codex" / "memories_v2")
+        for payload in (dict(self.hook("UserPromptSubmit"), cwd=workspace, prompt="PRIVATE"),
+                        dict(self.hook("PreToolUse", tool_name="exec_command", tool_use_id="call-1",
+                                       tool_input={"cmd": "ls"}), cwd=workspace)):
+            for source in ("auto", "cli", "unknown"):
+                result = self.run_bridge(payload, source=source)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+        self.assertFalse(self.data.exists())
+        self.run_bridge(dict(self.hook("UserPromptSubmit"), cwd="/private/example/memories_v2"))
+        self.assertEqual([event["project"] for event in self.events()], ["memories_v2"])
+
     def test_notify_reads_argv(self):
         result = self.run_bridge({"type": "agent-turn-complete", "thread-id": "notify-session", "turn-id": "notify-turn", "cwd": "/a/Atlas", "last-assistant-message": "PRIVATE"}, mode="notify", source="desktop")
         self.assertEqual((result.returncode, result.stdout), (0, ""))

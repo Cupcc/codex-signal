@@ -213,6 +213,19 @@ def codex_database_title(session_id, root=None):
     return None
 
 
+def is_codex_memory_workspace(cwd, root=None):
+    """Codex consolidates memories in an ephemeral background session at CODEX_HOME/memories
+    or memories_v<N>. It never receives user Stop hooks, so it is not a session to report."""
+    if not isinstance(cwd, str) or not cwd.startswith("/"):
+        return False
+    directory = Path(os.path.normpath(cwd))
+    if not re.fullmatch(r"memories(?:_v[0-9]+)?", directory.name):
+        return False
+    root = Path(root) if root is not None else Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser()
+    # Resolve only the parent: it is CODEX_HOME, which exists, so symlinks resolve alike.
+    return os.path.realpath(directory.parent) == os.path.realpath(root)
+
+
 def codex_database_source(session_id, root=None):
     """Creation provenance for shared-service hooks; vscode alone is not a desktop client."""
     root = Path(root) if root is not None else Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser()
@@ -500,6 +513,9 @@ def main():
         if len(data) > MAX_INPUT:
             raise ValueError("input exceeds 1 MiB")
         raw = json.loads(data, parse_constant=lambda _: (_ for _ in ()).throw(ValueError("non-finite JSON number")))
+        if args.input == "hook" and source != "claude" and isinstance(raw, dict) and is_codex_memory_workspace(raw.get("cwd")):
+            # Skip before correlation and diagnostics: this background work is not the user's.
+            return 0
         implicit_start = False
         if args.input == "hook" and source == "claude" and isinstance(raw, dict):
             raw, implicit_start = claude_turn(raw, args.data_dir.expanduser())

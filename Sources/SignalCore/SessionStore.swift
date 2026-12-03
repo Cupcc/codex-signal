@@ -345,6 +345,14 @@ public struct SessionStore: Codable, Sendable {
         return true
     }
 
+    /// Forget sessions that should never have been reminders; replay protection is kept.
+    @discardableResult
+    public mutating func removeSessions(where shouldRemove: (SignalSession) -> Bool) -> Bool {
+        let count = records.count
+        records = records.filter { !shouldRemove($0.value.session) }
+        return records.count != count
+    }
+
     public mutating func markSeen(_ id: String) {
         records[id]?.session.seen = true
     }
