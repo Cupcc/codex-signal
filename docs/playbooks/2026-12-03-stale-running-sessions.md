@@ -84,4 +84,4 @@ cd ~/.codex/sessions && fd -e jsonl --changed-within 30d . | while read -r f; do
 
 - 桥接、配置器和关联测试 82 项通过。会话存储、来源、消息接收、状态核对和应用模型等 7 个 Swift 套件 93 项通过。其中包括用真实已退出进程检查 PID 判断。
 - 用本机 `state.json` 核对，17 条后台记忆整理记录全部命中目录规则，没有其他记录被误判。
-- 未验证：新桥接在真实 Codex 审查运行中的端到端表现。审查子代理的 `transcript_path` 指向子代理自己的记录文件，这一点依据源码和线程库推断（审查子代理线程 `01a22da2-54e3…` 比父会话晚 1 秒创建），未截获实际 Hook 输入。发布前应在虚拟机中运行一次 `codex exec review`，确认生命周期日志出现 `codex-subagent`。
+- 未验证：新桥接在真实 Codex 审查运行中的端到端表现。审查子代理的 `transcript_path` 指向子代理自己的记录文件，这一点依据源码和线程库推断（审查子代理线程 `01a22da2-54e3…` 比父会话晚 1 秒创建），未截获实际 Hook 输入。发布前应在[测试机](../RELEASING.md#测试机)上运行一次 `codex exec review`，确认生命周期日志出现 `codex-subagent`。

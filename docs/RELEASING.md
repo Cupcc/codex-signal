@@ -9,7 +9,24 @@
 
 每次发布前更新版本文件、README 版本入口与 CHANGELOG，并提交所有源码及发布脚本变更。即使只修复同一版本的构建，也应递增 Build；已发布的版本使用新版本号和标签。
 
-## 本地构建和验证
+## 构建和验证
+
+### 测试机
+
+回归测试、发布包检查和启动、打包运行回归，优先在 Mac mini 真机上运行（`ssh mini`）。连不上 Mac mini 时，改用 tart 虚拟机。开发机上运行着日常使用的 Codex Signal 和 Agent 配置，不要在上面启动发布包。
+
+- Mac mini：将待测提交导出到临时目录，在该目录中构建和测试。
+
+  ```sh
+  git archive HEAD | ssh mini 'd=$(mktemp -d) && tar -xf - -C "$d" && echo "$d"'
+  ```
+
+  Mac mini 默认的 macOS 27.2 SDK 缺少 SwiftUI `@State` 宏的编译插件，需改用 Command Line Tools 自带的 macOS 26.5 SDK 构建，见 [0.8.2 验收记录](playbooks/2026-11-21-collapsed-session-list-hang.md#082-发布验收结果)。
+- tart：`tart clone tahoe-base <名称>`，在克隆中测试，完成后删除克隆，保留 `tahoe-base`。
+
+验证记录写明测试机和 macOS 版本。
+
+### 回归测试
 
 发布前默认执行最小回归测试。先检查本次发布相对上一发布标签的差异，再选择改动及直接受影响行为的测试。只改文档或版本号时，跳过功能测试；版本号变更仍检查最终包的版本信息。
 
@@ -33,6 +50,8 @@ Swift 可按套件或用例筛选，筛选模式只运行匹配的 Swift 测试�
 | 自动更新 | 相关 `UpdateTests` 用例；安装器变更运行 `python3 scripts/test_update_installer.py` |
 
 仅在用户明确要求，或跨模块改动无法确定影响范围时运行全量 `./script/test.sh`，并说明原因。记录本次选择的测试、结果和未验证项。
+
+### 最终发布包
 
 回归通过后构建最终发布包。`release.sh` 只构建和打包，不自动运行测试：
 
