@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import fcntl
 import hashlib
 import json
 import math
@@ -24,12 +25,17 @@ MAX_INPUT = 1024 * 1024
 MAX_EVENT = 64 * 1024
 SOURCES = {"cli", "desktop", "unknown", "claude"}
 KINDS = {"started", "approval", "question", "resumed", "completed", "failed", "stopped", "disconnected"}
-FIELDS = {"schemaVersion", "eventId", "source", "sessionId", "turnId", "requestId", "project", "kind", "occurredAt", "isChild", "title", "cwd", "terminalTTY", "terminalBundleID"}
+FIELDS = {"schemaVersion", "eventId", "source", "sessionId", "turnId", "requestId", "project", "kind", "occurredAt", "isChild", "title", "cwd", "terminalTTY", "terminalBundleID", "agentPID"}
 HOOKS = ("UserPromptSubmit", "PermissionRequest", "PreToolUse", "PostToolUse", "Stop", "Interrupt")
 # Claude Code has no interrupt hook; only SessionEnd ends an interrupted turn. Its idle
 # notification follows completed turns only, so it adds nothing.
 CLAUDE_HOOKS = ("UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop", "StopFailure", "SessionEnd")
 DEFAULT_DATA_DIR = Path.home() / "Library" / "Application Support" / "Codex Signal"
+# A rollout file is named after its own thread; a session id names the root thread.
+ROLLOUT_THREAD = re.compile(r"-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl\Z", re.IGNORECASE)
+LIFECYCLE_HOOKS = {"UserPromptSubmit", "PermissionRequest", "Stop", "StopFailure", "Interrupt", "SessionEnd", "SubagentStop"}
+# Two 1 MiB generations hold about a week of lifecycle hooks at 200 turns a day.
+LIFECYCLE_LIMIT = 1024 * 1024
 
 
 def text_field(value, name, limit=512):
@@ -62,6 +68,8 @@ def validate_event(raw):
         raise ValueError("invalid terminalTTY")
     if event.get("terminalBundleID") is not None and not re.fullmatch(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", event["terminalBundleID"]):
         raise ValueError("invalid terminalBundleID")
+    if event.get("agentPID") is not None and (type(event["agentPID"]) is not int or not 0 < event["agentPID"] < 2 ** 31):
+        raise ValueError("invalid agentPID")
     timestamp = event.get("occurredAt")
     if type(timestamp) not in (int, float) or not math.isfinite(timestamp) or not 0 <= timestamp <= 253402300799:
         raise ValueError("invalid occurredAt")
@@ -213,6 +221,22 @@ def codex_database_title(session_id, root=None):
     return None
 
 
+def ignored_codex_hook(raw):
+    """Codex sends Stop only to a root session's own turns. Skip work it will never end."""
+    if is_codex_memory_workspace(raw.get("cwd")):
+        return "codex-memory-workspace"
+    # Subagents report under the root session id with their own turn ids. Spawned agents
+    # carry agent_id and end with SubagentStop; review and other internal agents get no Stop.
+    if raw.get("agent_id") is not None:
+        return "codex-subagent"
+    transcript = raw.get("transcript_path")
+    thread = ROLLOUT_THREAD.search(transcript) if isinstance(transcript, str) else None
+    session = raw.get("session_id")
+    if thread and isinstance(session, str) and thread.group(1).lower() != session.lower():
+        return "codex-subagent"
+    return None
+
+
 def is_codex_memory_workspace(cwd, root=None):
     """Codex consolidates memories in an ephemeral background session at CODEX_HOME/memories
     or memories_v<N>. It never receives user Stop hooks, so it is not a session to report."""
@@ -277,6 +301,8 @@ def terminal_metadata(agent="codex"):
             if agent == "codex" and classify_process(executable, arguments, "") != "cli":
                 return {}
             found_agent = True
+            # Lets the app hide a turn whose agent exited without a lifecycle hook.
+            result["agentPID"] = pid
             tty = subprocess.run(["/bin/ps", "-p", str(pid), "-o", "tty="], capture_output=True, text=True, timeout=0.2)
             value = tty.stdout.strip()
             value = value if value.startswith("/dev/") else "/dev/" + value
@@ -343,6 +369,45 @@ def record_diagnostic(raw, event, data_dir, source, error=None):
             json.dump(report, handle, ensure_ascii=False)
     finally:
         os.close(fd)
+
+
+def record_lifecycle(raw, event, data_dir, source, note=None):
+    """Keep lifecycle hooks, without content, much longer than the per-hook diagnostics."""
+    if not isinstance(raw, dict):
+        return
+    kind = event.get("kind") if event else None
+    if raw.get("hook_event_name") not in LIFECYCLE_HOOKS and kind != "question":
+        return
+    line = json.dumps({"receivedAt": time.time(), "hookEvent": raw.get("hook_event_name"),
+                       "sessionId": raw.get("session_id", raw.get("thread-id")), "turnId": raw.get("turn_id", raw.get("turn-id")),
+                       "source": source, "kind": kind, "note": note}, ensure_ascii=False, default=str) + "\n"
+    try:
+        directory = private_directory(data_dir / "diagnostics")
+    except (OSError, ValueError):
+        return  # Best effort: never turn a delivered event into a failed hook.
+    try:
+        for _ in range(3):
+            descriptor = os.open("lifecycle.jsonl", os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX)
+                opened = os.fstat(descriptor)
+                try:
+                    current = os.stat("lifecycle.jsonl", dir_fd=directory, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
+                    continue  # Another hook rotated the file while this one waited.
+                if opened.st_size >= LIFECYCLE_LIMIT:
+                    os.replace("lifecycle.jsonl", "lifecycle.1.jsonl", src_dir_fd=directory, dst_dir_fd=directory)
+                    continue
+                os.write(descriptor, line.encode("utf-8"))
+                return
+            finally:
+                os.close(descriptor)
+    except OSError:
+        pass
+    finally:
+        os.close(directory)
 
 
 def claude_turn(raw, data_dir):
@@ -513,8 +578,10 @@ def main():
         if len(data) > MAX_INPUT:
             raise ValueError("input exceeds 1 MiB")
         raw = json.loads(data, parse_constant=lambda _: (_ for _ in ()).throw(ValueError("non-finite JSON number")))
-        if args.input == "hook" and source != "claude" and isinstance(raw, dict) and is_codex_memory_workspace(raw.get("cwd")):
-            # Skip before correlation and diagnostics: this background work is not the user's.
+        ignored = ignored_codex_hook(raw) if args.input == "hook" and source != "claude" and isinstance(raw, dict) else None
+        if ignored:
+            # Skip before correlation and per-hook diagnostics: no reminder could ever end.
+            record_lifecycle(raw, None, args.data_dir.expanduser(), source, ignored)
             return 0
         implicit_start = False
         if args.input == "hook" and source == "claude" and isinstance(raw, dict):
@@ -538,10 +605,12 @@ def main():
             write_event(event, args.data_dir.expanduser())
         if args.input != "event":
             record_diagnostic(raw, event, args.data_dir.expanduser(), source)
+            record_lifecycle(raw, event, args.data_dir.expanduser(), source)
         return 0
     except (ValueError, OSError, TypeError, RecursionError, subprocess.SubprocessError):
         try:
             record_diagnostic(raw, None, args.data_dir.expanduser(), source, "invalid-or-unclassified")
+            record_lifecycle(raw, None, args.data_dir.expanduser(), source, "invalid-or-unclassified")
         except (ValueError, OSError, TypeError):
             pass
         print("Codex Signal skipped an invalid input or unavailable event directory.", file=sys.stderr)

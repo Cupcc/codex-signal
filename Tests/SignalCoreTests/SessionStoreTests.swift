@@ -321,4 +321,54 @@ struct SessionStoreTests {
             try JSONDecoder().decode(SignalEvent.self, from: JSONSerialization.data(withJSONObject: json))
         }
     }
+
+    @Test func exitedAgentHidesUnfinishedTurnUntilANewTurnStarts() {
+        func withAgent(_ event: SignalEvent, _ pid: Int32?) -> SignalEvent {
+            var event = event
+            event.agentPID = pid
+            return event
+        }
+        var store = SessionStore()
+        store.apply(withAgent(event(.started, time: 100), 41))
+        store.apply(withAgent(event(.approval, request: "tool:1", time: 101), nil))
+        #expect(store.sessions[0].agentProcess == AgentProcess(pid: 41, observedAt: 100))
+        store.apply(withAgent(event(.started, session: "alive", time: 100), 42))
+        store.apply(withAgent(event(.started, session: "finished", time: 100), 43))
+        store.apply(withAgent(event(.completed, session: "finished", time: 102), 43))
+        store.apply(event(.started, session: "no-agent", time: 100))
+
+        let retired = store.retireExitedAgents(isRunning: { $0.pid == 42 }, at: 200)
+        #expect(retired == ["cli:session-a"])
+        let hidden = store.sessions[0]
+        #expect((hidden.phase, hidden.requestId, hidden.seen, hidden.dismissedAt) == (.stopped, nil, true, 200))
+        #expect(!hidden.isVisible && !hidden.unread)
+        #expect(store.sessions.filter(\.isVisible).map(\.sessionId) == ["alive", "finished", "no-agent"])
+        // Without a reported process there is no evidence either way.
+        let secondPass = store.retireExitedAgents(isRunning: { _ in false }, at: 201)
+        #expect(secondPass == ["cli:alive"])
+        // The old turn cannot come back, but resuming the session starts a new one.
+        let lateResume = store.apply(withAgent(event(.resumed, request: "tool:1", time: 103), 41))
+        let newTurn = store.apply(withAgent(event(.started, turn: "turn-2", time: 300), 44))
+        #expect(!lateResume && newTurn)
+        #expect(store.sessions[0].isVisible)
+        #expect(store.sessions[0].agentProcess == AgentProcess(pid: 44, observedAt: 300))
+    }
+
+    @Test func agentProcessIsRunningOnlyForTheProcessThatReported() throws {
+        let now = Date().timeIntervalSince1970
+        let current = ProcessInfo.processInfo.processIdentifier
+        #expect(AgentProcess(pid: current, observedAt: now).isRunning)
+        // A PID that started after the hook belongs to a later process.
+        #expect(!AgentProcess(pid: current, observedAt: 0).isRunning)
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try child.run()
+        child.waitUntilExit()
+        #expect(!AgentProcess(pid: child.processIdentifier, observedAt: now).isRunning)
+        #expect(throws: SignalEvent.ValidationError.invalidField("agentPID")) {
+            var invalid = event(.started)
+            invalid.agentPID = 0
+            try invalid.validated()
+        }
+    }
 }

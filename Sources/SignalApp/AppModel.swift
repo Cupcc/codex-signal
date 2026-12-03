@@ -88,6 +88,7 @@ final class AppModel: ObservableObject {
     private var lastMetadataCheck = Date.distantPast
     private var runtimeTask: Task<Void, Never>?
     private var lastRuntimeCheck = Date.distantPast
+    private var lastAgentCheck = Date.distantPast
     private enum Issue { case startup, settings, invalidData, eventSave, cleanup, acknowledgement, demo, retention }
     private var currentIssue: Issue?
     private var feedbackTask: Task<Void, Never>?
@@ -147,6 +148,7 @@ final class AppModel: ObservableObject {
             synchronize()
             startupFiles = Set((try FileManager.default.contentsOfDirectory(atPath: inbox.path)).filter { $0.hasSuffix(".json") })
             drainInbox(silent: true)
+            retireExitedAgentsIfNeeded()
             if demo && sessions.isEmpty { seedDemo() }
             expireReminders()
         } catch { showIssue("无法读取数据目录", kind: .startup, details: error.localizedDescription, directory: dataDirectory) }
@@ -211,6 +213,7 @@ final class AppModel: ObservableObject {
                 self?.drainInbox(silent: false)
                 self?.refreshTitlesIfNeeded()
                 self?.refreshRuntimeIfNeeded()
+                self?.retireExitedAgentsIfNeeded()
                 if let self, Date().timeIntervalSince(self.lastRetentionCheck) >= 60 {
                     self.expireReminders()
                 }
@@ -629,6 +632,21 @@ final class AppModel: ObservableObject {
                 self.writeSnapshot()
             } catch { self.store = previous }
         }
+    }
+
+    /// A killed terminal agent sends no hook, but its process is gone. Checking is cheap.
+    func retireExitedAgentsIfNeeded(now: Date = .now) {
+        guard !isDemo, now.timeIntervalSince(lastAgentCheck) >= 5 else { return }
+        lastAgentCheck = now
+        let previous = store
+        let retired = store.retireExitedAgents(isRunning: \.isRunning, at: now.timeIntervalSince1970)
+        guard !retired.isEmpty else { return }
+        do {
+            try save()
+            for id in retired { speech.cancel(sessionID: id) }
+            synchronize()
+            writeSnapshot()
+        } catch { store = previous }
     }
 
     private func refreshTitlesIfNeeded() {

@@ -78,6 +78,8 @@ CLI 的开始、结束、审批、提问、中断和等待解除已有本地真�
 
 共享服务会话每 5 秒核对一次轮次状态，补回漏收的结束、中断或失败事件；修正不播报，也不会重新打开已关闭的提醒。独立 CLI 仍依赖 Hooks。范围与依据见 [运行状态修复记录](specs/RUNTIME-STATUS-FIX.md)。
 
+Codex 后台记忆整理和代码审查、spawn_agent 等子代理收不到结束事件，不显示。终端中的 Codex 或 Claude Code 进程未发出结束事件就退出时，对应提醒自动隐藏。详见[接入指南](specs/CONNECT.md#查看适配边界)。
+
 ## 本地数据
 
 状态、设置与事件保存在 `~/Library/Application Support/Codex Signal`。演示模式使用独立临时目录。右键菜单栏选择“打开数据目录”可查看本地文件。

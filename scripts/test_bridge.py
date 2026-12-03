@@ -108,14 +108,14 @@ class BridgeTests(unittest.TestCase):
         records = [(42, "/usr/local/bin/codex", "codex"), (1, "/bin/zsh", "zsh")]
         result = subprocess.CompletedProcess([], 0, stdout="ttys012\n", stderr="")
         with patch("signal_bridge.process_record", side_effect=records), patch("signal_bridge.subprocess.run", return_value=result), patch.dict(os.environ, {"TERM_PROGRAM": "Apple_Terminal"}):
-            self.assertEqual(terminal_metadata(), {"terminalTTY": "/dev/ttys012", "terminalBundleID": "com.apple.Terminal"})
+            self.assertEqual(terminal_metadata(), {"terminalTTY": "/dev/ttys012", "terminalBundleID": "com.apple.Terminal", "agentPID": os.getppid()})
 
     def test_ghostty_hook_captures_codex_tty_not_title(self):
         from signal_bridge import terminal_metadata
         records = [(42, "/usr/local/bin/codex", "codex"), (1, "/bin/zsh", "zsh")]
         result = subprocess.CompletedProcess([], 0, stdout="ttys013\n", stderr="")
         with patch("signal_bridge.process_record", side_effect=records), patch("signal_bridge.subprocess.run", return_value=result), patch.dict(os.environ, {"TERM_PROGRAM": "ghostty"}):
-            self.assertEqual(terminal_metadata(), {"terminalTTY": "/dev/ttys013", "terminalBundleID": "com.mitchellh.ghostty"})
+            self.assertEqual(terminal_metadata(), {"terminalTTY": "/dev/ttys013", "terminalBundleID": "com.mitchellh.ghostty", "agentPID": os.getppid()})
 
     def test_optional_metadata_rejects_unsafe_values(self):
         from signal_bridge import validate_event
@@ -241,17 +241,62 @@ class BridgeTests(unittest.TestCase):
         self.assertNotIn("PRIVATE_BODY", paths[0].read_text())
         self.assertEqual(stat.S_IMODE(paths[0].stat().st_mode), 0o600)
 
-    def test_codex_memory_workspace_is_skipped_before_any_write(self):
-        workspace = str(self.fake_home / ".codex" / "memories_v2")
-        for payload in (dict(self.hook("UserPromptSubmit"), cwd=workspace, prompt="PRIVATE"),
-                        dict(self.hook("PreToolUse", tool_name="exec_command", tool_use_id="call-1",
-                                       tool_input={"cmd": "ls"}), cwd=workspace)):
+    def lifecycle(self):
+        path = self.data / "diagnostics" / "lifecycle.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def assert_skipped_without_records(self, payloads, note, lifecycle=("UserPromptSubmit",)):
+        for payload in payloads:
             for source in ("auto", "cli", "unknown"):
                 result = self.run_bridge(payload, source=source)
                 self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
-        self.assertFalse(self.data.exists())
+        self.assertEqual(self.events(), [])
+        self.assertFalse((self.data / "correlation").exists())
+        self.assertEqual(list((self.data / "diagnostics").glob("*.json")), [])
+        # Only the lifecycle hook is kept, as a content-free line explaining the skip.
+        self.assertEqual({(line["hookEvent"], line["kind"], line["note"]) for line in self.lifecycle()},
+                         {(hook, None, note) for hook in lifecycle})
+        self.assertNotIn("PRIVATE", (self.data / "diagnostics" / "lifecycle.jsonl").read_text())
+
+    def test_codex_memory_workspace_is_skipped_before_any_write(self):
+        workspace = str(self.fake_home / ".codex" / "memories_v2")
+        self.assert_skipped_without_records((
+            dict(self.hook("UserPromptSubmit"), cwd=workspace, prompt="PRIVATE"),
+            dict(self.hook("PreToolUse", tool_name="exec_command", tool_use_id="call-1", tool_input={"cmd": "ls"}), cwd=workspace),
+        ), "codex-memory-workspace")
         self.run_bridge(dict(self.hook("UserPromptSubmit"), cwd="/private/example/memories_v2"))
         self.assertEqual([event["project"] for event in self.events()], ["memories_v2"])
+
+    def test_codex_subagent_turns_never_get_stop_and_are_skipped(self):
+        root = "01a22da2-534c-7b11-9190-8feacbd96969"
+        review = "/u/.codex/sessions/2026/12/01/rollout-2026-12-01T02-05-43-01A22DA2-54E3-7431-ADCE-A4157F4A86A3.jsonl"
+        self.assert_skipped_without_records((
+            # Review and other internal agents: the transcript names another thread.
+            dict(self.hook("UserPromptSubmit", prompt="PRIVATE"), session_id=root, transcript_path=review),
+            dict(self.hook("PermissionRequest", tool_name="shell", tool_input={"command": "PRIVATE"}), session_id=root, transcript_path=review),
+            # Spawned agents carry agent_id even without a transcript.
+            dict(self.hook("PostToolUse", tool_name="shell", tool_use_id="call-2"), session_id=root, agent_id="a", agent_type="worker", transcript_path=None),
+        ), "codex-subagent", lifecycle=("UserPromptSubmit", "PermissionRequest"))
+        own = review.replace("01A22DA2-54E3-7431-ADCE-A4157F4A86A3", root.upper())
+        self.run_bridge(dict(self.hook("UserPromptSubmit"), session_id=root, transcript_path=own))
+        # The rule is Codex's: Claude Code hooks keep their own handling.
+        self.run_bridge(dict(self.claude("UserPromptSubmit", agent_id="a"), transcript_path=review), source="claude")
+        self.assertEqual(sorted(event["sessionId"] for event in self.events()), [root, "c-a"])
+
+    def test_lifecycle_log_rotates_one_generation_without_content(self):
+        import signal_bridge
+        with patch("signal_bridge.LIFECYCLE_LIMIT", 400):
+            for index in range(12):
+                signal_bridge.record_lifecycle(dict(self.hook("Stop"), turn_id=f"t-{index}", last_assistant_message="PRIVATE"),
+                                               {"kind": "completed"}, self.data, "cli")
+            signal_bridge.record_lifecycle(self.hook("PreToolUse", tool_name="shell"), None, self.data, "cli")
+        directory = self.data / "diagnostics"
+        self.assertEqual(sorted(path.name for path in directory.iterdir()), ["lifecycle.1.jsonl", "lifecycle.jsonl"])
+        for path in directory.iterdir():
+            self.assertLess(path.stat().st_size, 400 + 300)
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertNotIn("PRIVATE", path.read_text())
+        self.assertEqual(self.lifecycle()[-1]["turnId"], "t-11")
 
     def test_notify_reads_argv(self):
         result = self.run_bridge({"type": "agent-turn-complete", "thread-id": "notify-session", "turn-id": "notify-turn", "cwd": "/a/Atlas", "last-assistant-message": "PRIVATE"}, mode="notify", source="desktop")
@@ -452,7 +497,8 @@ class BridgeTests(unittest.TestCase):
             records = [agent_record, (1, "/bin/zsh", "zsh")]
             with patch("signal_bridge.process_record", side_effect=records), patch("signal_bridge.subprocess.run", return_value=result), \
                     patch.dict(os.environ, {"TERM_PROGRAM": "ghostty"}):
-                self.assertEqual(terminal_metadata("claude"), {"terminalTTY": "/dev/ttys013", "terminalBundleID": "com.mitchellh.ghostty"})
+                self.assertEqual(terminal_metadata("claude"), {"terminalTTY": "/dev/ttys013", "terminalBundleID": "com.mitchellh.ghostty",
+                                                               "agentPID": os.getppid()})
         # A Codex receiver must not mistake Claude Code for its own CLI, and vice versa.
         with patch("signal_bridge.process_record", side_effect=[(42, "claude", "claude"), (1, "/bin/zsh", "zsh")]), \
                 patch("signal_bridge.subprocess.run", return_value=result):

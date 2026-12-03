@@ -38,6 +38,8 @@
 
 # 排查手册
 
+会话一直显示运行中、状态不更新或提醒缺失时，先阅读 [会话状态卡住案例](docs/playbooks/2026-12-03-stale-running-sessions.md)：先按会话类型统计，再追单条事件。
+
 处理窗口跳位、失焦、浮层关闭或动画中途异常时，先阅读 [排查手册](docs/playbooks/README.md) 和 [设置失焦后折叠跳位案例](docs/playbooks/2026-11-10-popover-collapse.md)，按其中的复现、取证和过程验证步骤定位原因。
 
 # 发布验证

@@ -179,4 +179,28 @@ struct MessageIntakeTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.appendingPathComponent("inbox").path).isEmpty)
         #expect(model.islandNotice == nil)
     }
+
+    @Test func killedTerminalAgentDisappearsWithoutSpeaking() throws {
+        let model = model(speech: true)
+        defer { model.speechEnabled = false; try? FileManager.default.removeItem(at: model.dataDirectory) }
+        let now = Date().timeIntervalSince1970
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try child.run()
+        child.waitUntilExit()
+        var killed = event(.approval, session: "killed", request: "tool:1", time: now)
+        killed.agentPID = child.processIdentifier
+        var alive = event(.started, session: "alive", time: now)
+        alive.agentPID = ProcessInfo.processInfo.processIdentifier
+        try send([killed, alive], to: model)
+        let spoken = try speechCount(model)
+        #expect(Set(model.activeSessions.map(\.sessionId)) == ["killed", "alive"])
+
+        model.retireExitedAgentsIfNeeded(now: Date().addingTimeInterval(10))
+        #expect(model.activeSessions.map(\.sessionId) == ["alive"])
+        #expect(model.pendingCount == 0)
+        #expect(try speechCount(model) == spoken)
+        let restored = AppModel(dataDirectory: model.dataDirectory, demo: false)
+        #expect(restored.activeSessions.map(\.sessionId) == ["alive"])
+    }
 }

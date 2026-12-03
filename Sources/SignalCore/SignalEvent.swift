@@ -34,6 +34,8 @@ public struct SignalEvent: Codable, Sendable, Equatable {
     public var cwd: String?
     public var terminalTTY: String?
     public var terminalBundleID: String?
+    /// The terminal agent's process; absent for shared services and older bridges.
+    public var agentPID: Int32?
     public var kind: EventKind
     public var occurredAt: Double
     public var isChild: Bool
@@ -52,7 +54,8 @@ public struct SignalEvent: Codable, Sendable, Equatable {
         title: String? = nil,
         cwd: String? = nil,
         terminalTTY: String? = nil,
-        terminalBundleID: String? = nil
+        terminalBundleID: String? = nil,
+        agentPID: Int32? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.eventId = eventId
@@ -68,6 +71,7 @@ public struct SignalEvent: Codable, Sendable, Equatable {
         self.cwd = cwd
         self.terminalTTY = terminalTTY
         self.terminalBundleID = terminalBundleID
+        self.agentPID = agentPID
     }
 
     public func validated() throws -> SignalEvent {
@@ -98,6 +102,7 @@ public struct SignalEvent: Codable, Sendable, Equatable {
                 throw ValidationError.invalidField("terminalBundleID")
             }
         }
+        if let agentPID, agentPID <= 0 { throw ValidationError.invalidField("agentPID") }
         return self
     }
 

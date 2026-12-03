@@ -10,6 +10,7 @@ public struct SignalSession: Codable, Identifiable, Sendable, Equatable {
     public var cwd: String?
     public var terminalTTY: String?
     public var terminalBundleID: String?
+    public var agentProcess: AgentProcess?
     public var displayTitle: String { title ?? project }
     public var phase: SessionPhase
     public var seen: Bool
@@ -37,7 +38,8 @@ public struct SignalSession: Codable, Identifiable, Sendable, Equatable {
         title: String? = nil,
         cwd: String? = nil,
         terminalTTY: String? = nil,
-        terminalBundleID: String? = nil
+        terminalBundleID: String? = nil,
+        agentProcess: AgentProcess? = nil
     ) {
         self.source = source
         self.sessionId = sessionId
@@ -52,6 +54,7 @@ public struct SignalSession: Codable, Identifiable, Sendable, Equatable {
         self.cwd = cwd
         self.terminalTTY = terminalTTY
         self.terminalBundleID = terminalBundleID
+        self.agentProcess = agentProcess
     }
 }
 
@@ -149,7 +152,8 @@ public struct SessionStore: Codable, Sendable {
                     requestId: nextPhase.pending ? event.requestId : nil,
                     isChild: event.isChild,
                     title: event.title, cwd: event.cwd,
-                    terminalTTY: event.terminalTTY, terminalBundleID: event.terminalBundleID
+                    terminalTTY: event.terminalTTY, terminalBundleID: event.terminalBundleID,
+                    agentProcess: AgentProcess(event)
                 ),
                 latestOccurredAt: event.occurredAt,
                 latestMetadataAt: event.occurredAt,
@@ -215,6 +219,9 @@ public struct SessionStore: Codable, Sendable {
             record.session.cwd = event.cwd ?? record.session.cwd
             record.session.terminalTTY = newTurn ? event.terminalTTY : event.terminalTTY ?? record.session.terminalTTY
             record.session.terminalBundleID = newTurn ? event.terminalBundleID : event.terminalBundleID ?? record.session.terminalBundleID
+            if newTurn || (event.agentPID != nil && event.agentPID != record.session.agentProcess?.pid) {
+                record.session.agentProcess = AgentProcess(event)
+            }
             record.latestMetadataAt = event.occurredAt
         }
         record.session.seen = false
@@ -235,12 +242,14 @@ public struct SessionStore: Codable, Sendable {
         guard var record = records[id], event.turnId == record.session.turnId,
               event.occurredAt >= record.latestOccurredAt,
               event.occurredAt >= (record.latestMetadataAt ?? record.latestOccurredAt),
-              event.title != nil || event.cwd != nil || event.terminalTTY != nil || event.terminalBundleID != nil else { return false }
+              event.title != nil || event.cwd != nil || event.terminalTTY != nil || event.terminalBundleID != nil
+                || event.agentPID != nil else { return false }
         let previous = record.session
         record.session.title = event.title ?? record.session.title
         record.session.cwd = event.cwd ?? record.session.cwd
         record.session.terminalTTY = event.terminalTTY ?? record.session.terminalTTY
         record.session.terminalBundleID = event.terminalBundleID ?? record.session.terminalBundleID
+        if let pid = event.agentPID, pid != record.session.agentProcess?.pid { record.session.agentProcess = AgentProcess(event) }
         // Even an unchanged value is newer evidence. Persist its timestamp while reporting
         // only visible metadata changes to the caller.
         record.latestMetadataAt = event.occurredAt
@@ -343,6 +352,24 @@ public struct SessionStore: Codable, Sendable {
         // must still be accepted even if it predates this poll.
         records[id] = record
         return true
+    }
+
+    /// A terminal agent that exits without a lifecycle hook can never end its turn.
+    /// Hide it silently; resuming the session starts a new turn, which shows again.
+    @discardableResult
+    public mutating func retireExitedAgents(isRunning: (AgentProcess) -> Bool, at timestamp: Double) -> [String] {
+        var retired: [String] = []
+        for id in Array(records.keys) {
+            guard var record = records[id], !record.session.phase.terminal,
+                  let process = record.session.agentProcess, !isRunning(process) else { continue }
+            record.clearRequests(resolved: true)
+            record.projectPending(fallback: .stopped)
+            record.session.dismissedAt = record.session.dismissedAt ?? timestamp
+            record.session.seen = true
+            records[id] = record
+            retired.append(id)
+        }
+        return retired
     }
 
     /// Forget sessions that should never have been reminders; replay protection is kept.

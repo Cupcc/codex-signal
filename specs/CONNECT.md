@@ -129,7 +129,12 @@ python3 scripts/signal_bridge.py --input notify --source cli --data-dir /tmp/cod
 
 每轮可保留多个待处理请求，匹配恢复只移除对应请求。完成消息先到时保留其 ID，迟到审批不会重新挂起。自动来源模式为同一会话和轮次固定关联分区，避免进程检测短暂失败拆散请求。消息覆盖和已知缺口见[消息与提醒链路审查](MESSAGE-AUDIT.md)。
 
-Codex 在 `CODEX_HOME/memories` 或 `memories_v<N>` 下自行运行的后台记忆整理会话不写事件，也不写关联和诊断数据。它是临时会话，不进入 threads 库；Codex 不向它发送用户级 Stop Hook，记录下来只会一直显示运行中。应用启动时也会移除旧版桥接留下的此类记录。
+Codex 只向根会话自己的轮次发送用户级 Stop。永远收不到 Stop 的工作，桥不写事件，也不写关联数据和逐条诊断，只在生命周期日志中记一行跳过原因：
+
+- 后台记忆整理：会话目录为 `CODEX_HOME/memories` 或 `memories_v<N>`。它是临时会话，不进入 threads 库。应用启动时也会移除旧版桥接留下的此类记录。
+- 子代理：代码审查（含 `codex exec review`）、spawn_agent 等。子代理沿用根会话的 `session_id`，但 `transcript_path` 文件名中的线程 ID 是它自己的；两者不同，或带有 `agent_id`，即判为子代理。spawn_agent 只收到 SubagentStop，审查等内部子代理收不到任何结束 Hook。子代理中的审批和提问也不提醒；此前它们的轮次与根会话不符，同样不会显示。
+
+CLI 与 Claude Code 的事件还带有终端中代理进程的 PID（`agentPID`）。应用每 5 秒检查未结束的会话：该进程已退出，或该 PID 已属于 Hook 之后才启动的其他进程，就把本轮记为已停止并隐藏，不播报。进程被强制结束、终端标签页被关闭时都没有结束 Hook，以此兜底。重新打开或继续该会话会开始新的一轮，提醒照常出现。共享服务会话没有这个字段，仍按上文核对。
 
 Codex 来源下，`StopFailure`、普通工具 PreToolUse、没有关联标识的 PostToolUse、SubagentStop 和未知事件不写事件；Claude Code 的映射见上文。标准 event 模式可用于经过验证的外部适配器提供 failed，但本桥不从单次工具错误推断整轮失败。
 
@@ -145,4 +150,4 @@ python3 scripts/test_bridge.py
 
 测试通过真实 Python 子进程检查 stdin、argv、退出码、隐私字段、重复标识、并发写入、符号链接拒绝和现有配置保留。测试使用临时 HOME，不改真实 Codex 配置。
 
-近期事件元数据保存在应用数据目录 diagnostics，约保留 256 份。关联索引保存在 correlation，只含标识和摘要。`python3 scripts/test_correlation.py` 验证唯一关联、并发歧义、数据库忙和隐私行为。
+近期事件元数据保存在应用数据目录 diagnostics，约保留 256 份，按每份一个文件存放，正常使用时只覆盖约 20 分钟。生命周期 Hook（开始、结束、中断、审批、提问及其跳过原因）另写入同目录的 `lifecycle.jsonl`：每行只含时间、Hook 名、会话与轮次 ID、来源、状态和说明；超过 1 MiB 时轮换为 `lifecycle.1.jsonl`，保留两份，按每天 200 轮估算约一周。关联索引保存在 correlation，只含标识和摘要。`python3 scripts/test_correlation.py` 验证唯一关联、并发歧义、数据库忙和隐私行为。
