@@ -4,6 +4,7 @@
 
 已记录的案例：
 
+- [2026-12-05：截图工具抢走键盘焦点，展开的面板被收起](2026-12-05-screenshot-focus-steal.md)
 - [2026-12-03：会话一直显示运行中，收不到 Stop 的会话](2026-12-03-stale-running-sessions.md)
 - [2026-11-21：面板收起后鼠标转彩球，长会话列表持续布局](2026-11-21-collapsed-session-list-hang.md)
 - [2026-11-11：统一折叠入口，取消设置退场等待](2026-11-11-popover-collapse.md)

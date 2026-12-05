@@ -275,4 +275,22 @@ struct IslandPanelTests {
             expectFrame(window.frame, matches: compact)
         }
     }
+
+    @Test func focusStolenWithoutAppSwitchKeepsPanelExpanded() async throws {
+        try await withPanel { model, island, window in
+            island.show()
+            try await Task.sleep(for: .milliseconds(100))
+            model.setExpanded(true)
+            try await Task.sleep(for: .milliseconds(400))
+            #expect(model.expanded)
+
+            // A hotkey-driven overlay from another app, such as a screenshot or
+            // screen-recording tool, takes key focus without activating an app.
+            // Capturing the panel must not show it collapsed.
+            NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+            try await Task.sleep(for: .milliseconds(200))
+
+            #expect(model.expanded, "Focus stolen without an app switch must not collapse the panel")
+        }
+    }
 }

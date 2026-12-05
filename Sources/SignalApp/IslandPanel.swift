@@ -117,16 +117,11 @@ final class IslandPanel {
                 guard let self, let popover = notification.object as? NSPopover else { return }
                 self.presentedPopovers.removeAll { $0.popover == nil || $0.popover === popover }
             }.store(in: &subscriptions)
-        NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)
-            .sink { [weak self] notification in
-                guard let self, self.contains(notification.object as? NSWindow) else { return }
-                // Wait for AppKit to finish transferring focus, including to a
-                // settings popover attached to this panel.
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, !self.contains(NSApp.keyWindow) else { return }
-                    self.collapse()
-                }
-            }.store(in: &subscriptions)
+        // Losing key focus alone is not a dismissal signal. Hotkey-driven
+        // overlays such as screenshot and screen-recording tools take key focus
+        // without activating an app, and collapsing here made every capture of
+        // the panel show it already collapsed. Clicks elsewhere, app switches,
+        // Escape and the collapse button still collapse through their own paths.
         NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)
             .sink { [weak self] _ in self?.collapse() }
             .store(in: &subscriptions)
