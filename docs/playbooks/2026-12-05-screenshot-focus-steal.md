@@ -63,3 +63,22 @@
 已验证：失焦不再收起面板；切换应用、应用失活、收起按钮、菜单栏切换、提醒预览仍然收起；构建、签名与启动正常；用户用同一工具在修复版真实实例上复验通过。
 
 未验证：需要拖选区域的第三方截图工具（其鼠标按下仍会触发收起）；系统截图界面（⌘⇧4、⌘⇧5）下工具浮层是否同样抢焦点；其他显示器、全屏空间与不同 macOS 版本。
+
+## 发布验证记录（0.8.3 / Build 15）
+
+回归、发布包构建与启动都在 Mac mini 上完成（macOS 27.2.1，Command Line Tools 27.2，使用 26.5 SDK），源码来自最终提交 `d22d065` 的 `git archive`。开发机没有启动发布包。
+
+选择范围：按 `docs/RELEASING.md` 中“窗口、浮层或布局”一行，只运行 `IslandPanelTests` 与 `IslandLayoutTests`，没有运行全量 `./script/test.sh`。
+
+| 项目 | 结果 |
+| --- | --- |
+| 回归测试 | 20 个测试、2 个套件通过 |
+| 发布构建 | `script/release.sh` 产出 DMG（4459295 B）、ZIP（4222557 B）与 `SHA256SUMS.txt` |
+| 架构 | `lipo -archs` 为 `arm64` |
+| 签名 | `codesign --verify --deep --strict` 通过（ad-hoc 签名，未公证） |
+| 版本 | 0.8.3 / Build 15 |
+| ZIP 启动 | 解压后签名校验通过；用隔离数据目录加 `--demo` 启动成功，面板窗口为 404×367 |
+| DMG | 挂载后含 `Applications → /Applications` 符号链接，签名校验通过，与 ZIP 内的应用内容一致 |
+| 上传 | tag `v0.8.3` 与 GitHub Release 已发布，三个附件的 SHA-256 与 `SHA256SUMS.txt` 一致 |
+
+未验证项：全量测试套件；Intel 或 universal 架构；Apple 公证与首次启动的 Gatekeeper 提示；从 0.8.2 通过应用内检查更新升级的路径。
